@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# ai-packs: print the enabled packs, one absolute path per line, in load order.
+#
+# A pack is any directory under packs/ that contains a PACK.md file.
+# Selection, first match wins:
+#   1. AI_PACKS env var       (comma or space separated: AI_PACKS="personal work")
+#   2. packs.local file       (one pack name per line, # comments allowed; gitignored)
+#   3. every discovered pack  (alphabetical)
+#
+# Flags:
+#   --all    list every discovered pack, ignoring the selection
+#   --names  print pack names instead of paths
+set -eu
+
+AI_DIR="${AI_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+PACKS_DIR="$AI_DIR/packs"
+CONF="${AI_PACKS_FILE:-$AI_DIR/packs.local}"
+
+show_all=0
+names_only=0
+for arg in "$@"; do
+  case "$arg" in
+    --all) show_all=1 ;;
+    --names) names_only=1 ;;
+    *) echo "ai-packs: unknown flag $arg" >&2; exit 2 ;;
+  esac
+done
+
+discovered() {
+  for d in "$PACKS_DIR"/*/; do
+    [ -f "$d/PACK.md" ] && basename "$d"
+  done
+  return 0
+}
+
+# Read a single-line frontmatter value from a markdown file.
+frontmatter() {
+  awk -v key="$2" '
+    NR == 1 && $0 != "---" { exit }
+    NR > 1 && /^---/ { exit }
+    NR > 1 && index($0, key ":") == 1 {
+      v = substr($0, length(key) + 2); sub(/^[ \t]+/, "", v); print v; exit
+    }' "$1"
+}
+
+if [ "$show_all" -eq 1 ]; then
+  selected=$(discovered)
+elif [ -n "${AI_PACKS:-}" ]; then
+  selected=$(printf '%s\n' "$AI_PACKS" | tr ', ' '\n\n' | sed '/^$/d')
+elif [ -f "$CONF" ]; then
+  selected=$(sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$CONF")
+else
+  selected=$(discovered)
+fi
+
+enabled=""
+for name in $selected; do
+  if [ -f "$PACKS_DIR/$name/PACK.md" ]; then
+    enabled="$enabled $name"
+  else
+    echo "ai-packs: pack '$name' not found in $PACKS_DIR, skipping" >&2
+  fi
+done
+
+for name in $enabled; do
+  # Warn when a pack needs another pack that is not enabled.
+  requires=$(frontmatter "$PACKS_DIR/$name/PACK.md" requires | tr ',' ' ')
+  for req in $requires; do
+    case " $enabled " in
+      *" $req "*) ;;
+      *) echo "ai-packs: pack '$name' requires '$req', which is not enabled" >&2 ;;
+    esac
+  done
+  if [ "$names_only" -eq 1 ]; then echo "$name"; else echo "$PACKS_DIR/$name"; fi
+done

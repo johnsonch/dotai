@@ -1,0 +1,21 @@
+# Project: [PROJECT_NAME]
+
+# Use this when a tool expects Cursor rules instead of AGENTS.md.
+
+## Context
+Before starting work, run ~/.ai/bin/ai-context and read its output. It loads
+every pack enabled on this machine and indexes their skills and project notes.
+- Project-specific context, if a pack has it: ~/.ai/packs/[pack]/projects/[project].md
+
+## Coding Standards
+- Follow the standards in the loaded packs
+- Prefer small, isolated changes
+
+## Project Commands
+- Setup: make bootstrap
+- Run: make start
+- Test: make test
+- Lint: make lint
+
+## Notes
+[Add project-specific rules here]

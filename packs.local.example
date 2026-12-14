@@ -1,0 +1,10 @@
+# Copy to packs.local and list the packs to enable on this machine, in load
+# order. Without packs.local, every pack under packs/ is enabled.
+#
+# Work laptop:
+#   personal
+#   work
+#
+# Home server: keep only
+#   personal
+example

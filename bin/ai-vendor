@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# ai-vendor: copy third-party skills and agents into packs from pinned commits.
+#
+#   ai-vendor            sync every packs/*/vendor.tsv at its pinned commits
+#   ai-vendor --update   move each repo to its default branch HEAD, then sync
+#   ai-vendor <pack>     limit either mode to one pack
+#
+# vendor.tsv has one line per copied path, tab separated:
+#   owner/repo  commit  source-path  dest-path (relative to the pack)
+# A directory source replaces the dest directory; a file source replaces the
+# dest file. Each repo's LICENSE and NOTICE land in <pack>/licenses/.
+# Review `git diff` after a sync; nothing is committed for you.
+set -eu
+
+AI_DIR="${AI_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+
+update=0
+only=""
+for arg in "$@"; do
+  case "$arg" in
+    --update) update=1 ;;
+    -*) echo "ai-vendor: unknown flag $arg" >&2; exit 2 ;;
+    *) only="$arg" ;;
+  esac
+done
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# Download owner/repo at a commit into $work, once per repo and commit.
+fetch() {
+  local repo="$1" sha="$2" dir="$work/${1//\//_}-$2"
+  if [ ! -d "$dir" ]; then
+    mkdir -p "$dir"
+    if command -v gh >/dev/null 2>&1; then
+      gh api "repos/$repo/tarball/$sha" > "$dir.tgz"
+    else
+      curl -fsSL "https://codeload.github.com/$repo/tar.gz/$sha" -o "$dir.tgz"
+    fi
+    tar -xzf "$dir.tgz" -C "$dir" --strip-components 1
+  fi
+  printf '%s\n' "$dir"
+}
+
+head_sha() {
+  if command -v gh >/dev/null 2>&1; then
+    gh api "repos/$1/commits/HEAD" --jq .sha
+  else
+    git ls-remote "https://github.com/$1.git" HEAD | cut -f1
+  fi
+}
+
+for manifest in "$AI_DIR"/packs/*/vendor.tsv; do
+  [ -f "$manifest" ] || continue
+  pack_dir=$(dirname "$manifest")
+  pack=$(basename "$pack_dir")
+  [ -z "$only" ] || [ "$only" = "$pack" ] || continue
+
+  if [ "$update" -eq 1 ]; then
+    for repo in $(grep -v '^#' "$manifest" | cut -f1 | sort -u); do
+      new=$(head_sha "$repo")
+      awk -F'\t' -v OFS='\t' -v r="$repo" -v s="$new" '$1 == r { $2 = s } { print }' \
+        "$manifest" > "$manifest.tmp" && mv "$manifest.tmp" "$manifest"
+      echo "✓ $pack: $repo pinned to ${new:0:12}"
+    done
+  fi
+
+  mkdir -p "$pack_dir/licenses"
+  grep -v '^#' "$manifest" | sed '/^[[:space:]]*$/d' | while IFS=$'\t' read -r repo sha src dest; do
+    dir=$(fetch "$repo" "$sha")
+    if [ ! -e "$dir/$src" ]; then
+      echo "ai-vendor: $repo@${sha:0:12} has no $src" >&2
+      exit 1
+    fi
+    target="$pack_dir/$dest"
+    rm -rf "$target"
+    mkdir -p "$(dirname "$target")"
+    cp -R "$dir/$src" "$target"
+    for f in LICENSE LICENSE.md NOTICE NOTICE.md; do
+      [ -f "$dir/$f" ] && cp "$dir/$f" "$pack_dir/licenses/${repo//\//-}.$f"
+    done
+    echo "✓ $pack: $dest from $repo@${sha:0:12}"
+  done
+done

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# ai-link: symlink skills and agents from enabled packs into tool directories.
+#
+#   ai-link            remove old links into this repo, then link enabled packs
+#   ai-link --unlink   only remove links that point into this repo
+#
+# Only symlinks that point into this repo are ever removed, so skills you
+# installed some other way stay put. If two enabled packs ship the same skill
+# or agent name, the pack loaded first wins and the other is reported.
+set -eu
+
+AI_DIR="${AI_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+CLAUDE_DIR="${CLAUDE_DIR:-$HOME/.claude}"
+CODEX_DIR="${CODEX_DIR:-$HOME/.codex}"
+
+SKILL_TARGETS="$CLAUDE_DIR/skills $CODEX_DIR/skills"
+AGENT_TARGETS="$CLAUDE_DIR/agents"
+
+unlink_ours() {
+  local dir="$1" link target
+  [ -d "$dir" ] || return 0
+  for link in "$dir"/*; do
+    [ -L "$link" ] || continue
+    target=$(readlink "$link")
+    case "$target" in
+      "$AI_DIR"/*) rm -f "$link" ;;
+    esac
+  done
+}
+
+for dir in $SKILL_TARGETS $AGENT_TARGETS; do
+  unlink_ours "$dir"
+done
+
+if [ "${1:-}" = "--unlink" ]; then
+  echo "✓ Removed links into $AI_DIR"
+  exit 0
+fi
+
+link_one() {
+  local src="$1" dest="$2" kind="$3" from="$4"
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    if [ -L "$dest" ]; then
+      echo "⚠ $kind $(basename "$dest") from pack '$from' skipped: $dest already links to $(readlink "$dest")"
+    else
+      echo "⚠ $kind $(basename "$dest") from pack '$from' skipped: $dest exists and is not a symlink"
+    fi
+    return 0
+  fi
+  ln -s "$src" "$dest"
+}
+
+skills=0
+agents=0
+for pack in $("$AI_DIR/bin/ai-packs"); do
+  name=$(basename "$pack")
+  for skill in "$pack"/skills/*/; do
+    [ -f "$skill/SKILL.md" ] || continue
+    for dir in $SKILL_TARGETS; do
+      mkdir -p "$dir"
+      link_one "${skill%/}" "$dir/$(basename "$skill")" skill "$name"
+    done
+    skills=$((skills + 1))
+  done
+  for agent in "$pack"/agents/*.md; do
+    [ -f "$agent" ] || continue
+    for dir in $AGENT_TARGETS; do
+      mkdir -p "$dir"
+      link_one "$agent" "$dir/$(basename "$agent")" agent "$name"
+    done
+    agents=$((agents + 1))
+  done
+  echo "✓ Linked pack: $name"
+done
+
+echo "✓ $skills skills and $agents agents linked into: $SKILL_TARGETS $AGENT_TARGETS"
